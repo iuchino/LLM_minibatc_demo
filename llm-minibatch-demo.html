@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LLM ミニバッチング学習デモ</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            padding: 40px;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 2.5em;
+            text-align: center;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 40px;
+            font-size: 1.1em;
+        }
+
+        .section {
+            margin-bottom: 40px;
+            padding: 25px;
+            background: #f8f9fa;
+            border-radius: 12px;
+            border-left: 5px solid #667eea;
+        }
+
+        .section h2 {
+            color: #667eea;
+            margin-bottom: 20px;
+            font-size: 1.5em;
+        }
+
+        .input-area {
+            margin-bottom: 20px;
+        }
+
+        textarea {
+            width: 100%;
+            padding: 15px;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            font-size: 14px;
+            font-family: 'Courier New', monospace;
+            resize: vertical;
+            transition: border-color 0.3s;
+        }
+
+        textarea:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .controls {
+            display: flex;
+            gap: 20px;
+            align-items: center;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        label {
+            font-weight: 600;
+            color: #555;
+        }
+
+        input[type="range"] {
+            width: 200px;
+        }
+
+        .value-display {
+            background: #667eea;
+            color: white;
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-weight: bold;
+            min-width: 40px;
+            text-align: center;
+        }
+
+        button {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            border-radius: 25px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        button:active {
+            transform: translateY(0);
+        }
+
+        .visualization {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            margin-top: 20px;
+        }
+
+        .token-box {
+            display: inline-block;
+            background: #e3f2fd;
+            border: 2px solid #2196F3;
+            padding: 8px 12px;
+            margin: 4px;
+            border-radius: 6px;
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+            transition: all 0.3s;
+        }
+
+        .token-box:hover {
+            background: #bbdefb;
+            transform: scale(1.05);
+        }
+
+        .token-id {
+            color: #1976D2;
+            font-weight: bold;
+        }
+
+        .pad-token {
+            background: #ffebee;
+            border-color: #f44336;
+            opacity: 0.6;
+        }
+
+        .sentence-group {
+            margin-bottom: 20px;
+            padding: 15px;
+            background: #fafafa;
+            border-radius: 8px;
+            border-left: 4px solid #4CAF50;
+        }
+
+        .sentence-label {
+            font-weight: bold;
+            color: #4CAF50;
+            margin-bottom: 10px;
+            font-size: 14px;
+        }
+
+        .batch-container {
+            display: grid;
+            gap: 15px;
+            margin-top: 20px;
+        }
+
+        .batch-row {
+            display: flex;
+            gap: 8px;
+            padding: 10px;
+            background: white;
+            border-radius: 6px;
+            border: 1px solid #e0e0e0;
+        }
+
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-top: 20px;
+        }
+
+        .stat-card {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            text-align: center;
+        }
+
+        .stat-value {
+            font-size: 2em;
+            font-weight: bold;
+            color: #667eea;
+            margin: 10px 0;
+        }
+
+        .stat-label {
+            color: #666;
+            font-size: 0.9em;
+        }
+
+        .info-box {
+            background: #fff3cd;
+            border: 1px solid #ffc107;
+            border-radius: 8px;
+            padding: 15px;
+            margin-top: 20px;
+        }
+
+        .info-box strong {
+            color: #856404;
+        }
+
+        .attention-mask {
+            display: inline-block;
+            width: 30px;
+            height: 30px;
+            margin: 2px;
+            border-radius: 4px;
+            text-align: center;
+            line-height: 30px;
+            font-weight: bold;
+            font-size: 12px;
+        }
+
+        .mask-1 {
+            background: #4CAF50;
+            color: white;
+        }
+
+        .mask-0 {
+            background: #f44336;
+            color: white;
+        }
+
+        .step-indicator {
+            display: flex;
+            justify-content: space-around;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: #f0f0f0;
+            border-radius: 10px;
+        }
+
+        .step {
+            text-align: center;
+            padding: 15px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+            flex: 1;
+            margin: 0 10px;
+            transition: all 0.3s;
+        }
+
+        .step.active {
+            background: #667eea;
+            color: white;
+            transform: scale(1.05);
+        }
+
+        .step-number {
+            font-size: 1.5em;
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+
+        .code-block {
+            background: #2d2d2d;
+            color: #f8f8f2;
+            padding: 20px;
+            border-radius: 8px;
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+            overflow-x: auto;
+            margin-top: 15px;
+        }
+
+        .code-comment {
+            color: #6A9955;
+        }
+
+        .code-keyword {
+            color: #569CD6;
+        }
+
+        .code-string {
+            color: #CE9178;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .processing {
+            animation: pulse 1.5s infinite;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🤖 LLM ミニバッチング学習デモ</h1>
+        <p class="subtitle">Large Language Modelがどのようにテキストをバッチ処理するか、実際の動作を体験しましょう</p>
+
+        <!-- ステップインジケーター -->
+        <div class="step-indicator">
+            <div class="step" id="step1">
+                <div class="step-number">1</div>
+                <div>テキスト入力</div>
+            </div>
+            <div class="step" id="step2">
+                <div class="step-number">2</div>
+                <div>トークン化</div>
+            </div>
+            <div class="step" id="step3">
+                <div class="step-number">3</div>
+                <div>パディング</div>
+            </div>
+            <div class="step" id="step4">
+                <div class="step-number">4</div>
+                <div>バッチ処理</div>
+            </div>
+        </div>
+
+        <!-- 入力セクション -->
+        <div class="section">
+            <h2>📝 ステップ1: テキスト入力</h2>
+            <div class="input-area">
+                <textarea id="text1" rows="2" placeholder="文章1を入力してください（例：今日はいい天気ですね）">今日はいい天気ですね</textarea>
+                <textarea id="text2" rows="2" placeholder="文章2を入力してください（例：こんにちは）">こんにちは</textarea>
+                <textarea id="text3" rows="2" placeholder="文章3を入力してください（例：機械学習は面白い）">機械学習は面白い</textarea>
+            </div>
+
+            <div class="controls">
+                <div class="control-group">
+                    <label for="batchSize">バッチサイズ:</label>
+                    <input type="range" id="batchSize" min="1" max="3" value="3" step="1">
+                    <span class="value-display" id="batchSizeValue">3</span>
+                </div>
+                <button onclick="processTexts()">🚀 処理を開始</button>
+            </div>
+
+            <div class="info-box">
+                <strong>💡 ヒント:</strong> バッチサイズを変更すると、一度に処理される文章の数が変わります。実際のLLMでは、バッチサイズを大きくすることで処理効率が向上しますが、メモリ使用量も増加します。
+            </div>
+        </div>
+
+        <!-- トークン化セクション -->
+        <div class="section">
+            <h2>🔤 ステップ2: トークン化（Tokenization）</h2>
+            <p style="color: #666; margin-bottom: 15px;">テキストを小さな単位（トークン）に分割し、それぞれに数値IDを割り当てます。</p>
+            <div class="visualization" id="tokenization"></div>
+            
+            <div class="code-block" style="margin-top: 20px;">
+<span class="code-comment"># 実際のトークン化処理（簡易版BPEアルゴリズム）</span>
+<span class="code-keyword">def</span> tokenize(text):
+    <span class="code-comment"># 文字を基本単位に分割</span>
+    tokens = []
+    <span class="code-keyword">for</span> char <span class="code-keyword">in</span> text:
+        token_id = char_to_id(char)  <span class="code-comment"># 文字をIDに変換</span>
+        tokens.append(token_id)
+    <span class="code-keyword">return</span> tokens
+            </div>
+        </div>
+
+        <!-- パディングセクション -->
+        <div class="section">
+            <h2>📏 ステップ3: パディング（Padding）</h2>
+            <p style="color: #666; margin-bottom: 15px;">バッチ内の全ての文章を同じ長さに揃えます。短い文章には特殊なPADトークン（ID: 0）を追加します。</p>
+            <div class="visualization" id="padding"></div>
+            
+            <div style="margin-top: 20px;">
+                <h3 style="color: #667eea; margin-bottom: 10px;">アテンションマスク</h3>
+                <p style="color: #666; margin-bottom: 10px;">実際の文章部分は1、PAD部分は0で表現します。LLMはこれを使ってPAD部分を無視します。</p>
+                <div id="attentionMask"></div>
+            </div>
+
+            <div class="code-block" style="margin-top: 20px;">
+<span class="code-comment"># パディング処理</span>
+<span class="code-keyword">def</span> pad_sequences(sequences, max_length):
+    padded = []
+    <span class="code-keyword">for</span> seq <span class="code-keyword">in</span> sequences:
+        <span class="code-comment"># PADトークン（0）で埋める</span>
+        padding_length = max_length - len(seq)
+        padded_seq = seq + [0] * padding_length
+        padded.append(padded_seq)
+    <span class="code-keyword">return</span> padded
+            </div>
+        </div>
+
+        <!-- バッチ処理セクション -->
+        <div class="section">
+            <h2>⚡ ステップ4: バッチ処理</h2>
+            <p style="color: #666; margin-bottom: 15px;">パディング済みの文章をまとめてバッチとして処理します。これにより、GPUの並列計算能力を最大限に活用できます。</p>
+            <div class="visualization" id="batch"></div>
+            
+            <div class="stats" id="stats"></div>
+
+            <div class="code-block" style="margin-top: 20px;">
+<span class="code-comment"># バッチ処理（行列演算で並列計算）</span>
+<span class="code-keyword">def</span> process_batch(batch, attention_mask):
+    <span class="code-comment"># 全ての文章を一度に処理（GPUで並列実行）</span>
+    embeddings = embed(batch)  <span class="code-comment"># [batch_size, seq_len, hidden_dim]</span>
+    
+    <span class="code-comment"># アテンションマスクを適用してPAD部分を無視</span>
+    output = transformer(embeddings, attention_mask)
+    
+    <span class="code-keyword">return</span> output  <span class="code-comment"># 全文章の処理結果</span>
+            </div>
+        </div>
+
+        <!-- 学習ポイント -->
+        <div class="section">
+            <h2>📚 重要な学習ポイント</h2>
+            <div style="line-height: 1.8; color: #555;">
+                <p><strong>1. トークン化の重要性:</strong> LLMは文字や単語ではなく、トークンという単位で処理します。効率的なトークン化が性能に直結します。</p>
+                <p><strong>2. パディングの役割:</strong> 異なる長さの文章を同じ長さに揃えることで、行列演算による並列処理が可能になります。</p>
+                <p><strong>3. アテンションマスク:</strong> PAD部分を無視することで、実際の文章部分だけに集中して処理できます。</p>
+                <p><strong>4. バッチ処理の効率性:</strong> 1つずつ処理するより、まとめて処理する方が圧倒的に高速です。GPUの並列計算能力を活かせます。</p>
+                <p><strong>5. メモリとスピードのトレードオフ:</strong> バッチサイズを大きくすると高速化しますが、メモリ消費も増えます。実際のシステムでは最適なバランスを見つけることが重要です。</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 簡易的なトークナイザー（実際のBPEを模倣）
+        const vocabulary = {};
+        let vocabCounter = 1; // 0はPADトークン用に予約
+
+        function getTokenId(char) {
+            if (!vocabulary[char]) {
+                vocabulary[char] = vocabCounter++;
+            }
+            return vocabulary[char];
+        }
+
+        function tokenize(text) {
+            const tokens = [];
+            for (let char of text) {
+                tokens.push({
+                    char: char,
+                    id: getTokenId(char)
+                });
+            }
+            return tokens;
+        }
+
+        function updateBatchSizeDisplay() {
+            const batchSize = document.getElementById('batchSize').value;
+            document.getElementById('batchSizeValue').textContent = batchSize;
+        }
+
+        document.getElementById('batchSize').addEventListener('input', updateBatchSizeDisplay);
+
+        function processTexts() {
+            // ステップインジケーターをリセット
+            document.querySelectorAll('.step').forEach(step => step.classList.remove('active'));
+            
+            // ステップ1: テキスト入力
+            document.getElementById('step1').classList.add('active');
+            
+            const batchSize = parseInt(document.getElementById('batchSize').value);
+            const texts = [];
+            
+            for (let i = 1; i <= batchSize; i++) {
+                const text = document.getElementById(`text${i}`).value.trim();
+                if (text) {
+                    texts.push(text);
+                }
+            }
+
+            if (texts.length === 0) {
+                alert('少なくとも1つのテキストを入力してください');
+                return;
+            }
+
+            setTimeout(() => {
+                // ステップ2: トークン化
+                document.getElementById('step1').classList.remove('active');
+                document.getElementById('step2').classList.add('active');
+                displayTokenization(texts);
+            }, 500);
+
+            setTimeout(() => {
+                // ステップ3: パディング
+                document.getElementById('step2').classList.remove('active');
+                document.getElementById('step3').classList.add('active');
+                displayPadding(texts);
+            }, 1500);
+
+            setTimeout(() => {
+                // ステップ4: バッチ処理
+                document.getElementById('step3').classList.remove('active');
+                document.getElementById('step4').classList.add('active');
+                displayBatch(texts);
+                displayStats(texts);
+            }, 2500);
+        }
+
+        function displayTokenization(texts) {
+            const container = document.getElementById('tokenization');
+            container.innerHTML = '';
+
+            texts.forEach((text, idx) => {
+                const sentenceDiv = document.createElement('div');
+                sentenceDiv.className = 'sentence-group';
+                
+                const label = document.createElement('div');
+                label.className = 'sentence-label';
+                label.textContent = `文章 ${idx + 1}: "${text}"`;
+                sentenceDiv.appendChild(label);
+
+                const tokens = tokenize(text);
+                tokens.forEach(token => {
+                    const tokenBox = document.createElement('div');
+                    tokenBox.className = 'token-box';
+                    tokenBox.innerHTML = `${token.char}<br><span class="token-id">ID: ${token.id}</span>`;
+                    sentenceDiv.appendChild(tokenBox);
+                });
+
+                container.appendChild(sentenceDiv);
+            });
+        }
+
+        function displayPadding(texts) {
+            const container = document.getElementById('padding');
+            const maskContainer = document.getElementById('attentionMask');
+            container.innerHTML = '';
+            maskContainer.innerHTML = '';
+
+            const tokenizedTexts = texts.map(text => tokenize(text));
+            const maxLength = Math.max(...tokenizedTexts.map(t => t.length));
+
+            tokenizedTexts.forEach((tokens, idx) => {
+                const sentenceDiv = document.createElement('div');
+                sentenceDiv.className = 'sentence-group';
+                
+                const label = document.createElement('div');
+                label.className = 'sentence-label';
+                label.textContent = `文章 ${idx + 1} (長さ: ${tokens.length} → ${maxLength})`;
+                sentenceDiv.appendChild(label);
+
+                // 実際のトークン
+                tokens.forEach(token => {
+                    const tokenBox = document.createElement('div');
+                    tokenBox.className = 'token-box';
+                    tokenBox.innerHTML = `${token.char}<br><span class="token-id">ID: ${token.id}</span>`;
+                    sentenceDiv.appendChild(tokenBox);
+                });
+
+                // PADトークンを追加
+                const paddingLength = maxLength - tokens.length;
+                for (let i = 0; i < paddingLength; i++) {
+                    const tokenBox = document.createElement('div');
+                    tokenBox.className = 'token-box pad-token';
+                    tokenBox.innerHTML = `[PAD]<br><span class="token-id">ID: 0</span>`;
+                    sentenceDiv.appendChild(tokenBox);
+                }
+
+                container.appendChild(sentenceDiv);
+
+                // アテンションマスクの表示
+                const maskDiv = document.createElement('div');
+                maskDiv.style.marginBottom = '15px';
+                
+                const maskLabel = document.createElement('div');
+                maskLabel.style.fontWeight = 'bold';
+                maskLabel.style.marginBottom = '5px';
+                maskLabel.style.color = '#4CAF50';
+                maskLabel.textContent = `文章 ${idx + 1} のマスク:`;
+                maskDiv.appendChild(maskLabel);
+
+                for (let i = 0; i < maxLength; i++) {
+                    const maskBox = document.createElement('span');
+                    maskBox.className = 'attention-mask';
+                    if (i < tokens.length) {
+                        maskBox.classList.add('mask-1');
+                        maskBox.textContent = '1';
+                    } else {
+                        maskBox.classList.add('mask-0');
+                        maskBox.textContent = '0';
+                    }
+                    maskDiv.appendChild(maskBox);
+                }
+
+                maskContainer.appendChild(maskDiv);
+            });
+        }
+
+        function displayBatch(texts) {
+            const container = document.getElementById('batch');
+            container.innerHTML = '';
+
+            const batchDiv = document.createElement('div');
+            batchDiv.className = 'batch-container';
+
+            const tokenizedTexts = texts.map(text => tokenize(text));
+            const maxLength = Math.max(...tokenizedTexts.map(t => t.length));
+
+            const title = document.createElement('h3');
+            title.style.color = '#667eea';
+            title.style.marginBottom = '15px';
+            title.textContent = `バッチ行列 (${texts.length} × ${maxLength})`;
+            batchDiv.appendChild(title);
+
+            const description = document.createElement('p');
+            description.style.color = '#666';
+            description.style.marginBottom = '15px';
+            description.textContent = '以下の行列が1回の処理でGPU上で並列計算されます：';
+            batchDiv.appendChild(description);
+
+            tokenizedTexts.forEach((tokens, idx) => {
+                const rowDiv = document.createElement('div');
+                rowDiv.className = 'batch-row';
+                rowDiv.style.background = idx % 2 === 0 ? '#f9f9f9' : 'white';
+
+                const rowLabel = document.createElement('div');
+                rowLabel.style.fontWeight = 'bold';
+                rowLabel.style.marginRight = '10px';
+                rowLabel.style.color = '#4CAF50';
+                rowLabel.textContent = `[${idx}]`;
+                rowDiv.appendChild(rowLabel);
+
+                // 実際のトークンID
+                tokens.forEach(token => {
+                    const idBox = document.createElement('div');
+                    idBox.className = 'token-box';
+                    idBox.style.minWidth = '50px';
+                    idBox.textContent = token.id;
+                    rowDiv.appendChild(idBox);
+                });
+
+                // PADトークンID
+                const paddingLength = maxLength - tokens.length;
+                for (let i = 0; i < paddingLength; i++) {
+                    const idBox = document.createElement('div');
+                    idBox.className = 'token-box pad-token';
+                    idBox.style.minWidth = '50px';
+                    idBox.textContent = '0';
+                    rowDiv.appendChild(idBox);
+                }
+
+                batchDiv.appendChild(rowDiv);
+            });
+
+            container.appendChild(batchDiv);
+        }
+
+        function displayStats(texts) {
+            const container = document.getElementById('stats');
+            container.innerHTML = '';
+
+            const tokenizedTexts = texts.map(text => tokenize(text));
+            const maxLength = Math.max(...tokenizedTexts.map(t => t.length));
+            const totalTokens = tokenizedTexts.reduce((sum, t) => sum + t.length, 0);
+            const totalPadding = (maxLength * texts.length) - totalTokens;
+            const efficiency = ((totalTokens / (maxLength * texts.length)) * 100).toFixed(1);
+
+            const stats = [
+                { label: 'バッチサイズ', value: texts.length },
+                { label: '最大シーケンス長', value: maxLength },
+                { label: '実トークン数', value: totalTokens },
+                { label: 'PADトークン数', value: totalPadding },
+                { label: '効率性', value: `${efficiency}%` },
+                { label: '処理モード', value: '並列処理' }
+            ];
+
+            stats.forEach(stat => {
+                const card = document.createElement('div');
+                card.className = 'stat-card';
+                card.innerHTML = `
+                    <div class="stat-label">${stat.label}</div>
+                    <div class="stat-value">${stat.value}</div>
+                `;
+                container.appendChild(card);
+            });
+        }
+
+        // 初期表示
+        window.onload = function() {
+            processTexts();
+        };
+    </script>
+</body>
+</html>
